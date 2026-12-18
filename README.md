@@ -1,0 +1,53 @@
+# Rubato
+
+A small web app for text-to-music generation with
+[ACE-Step v1.5 XL turbo](https://huggingface.co/ACE-Music/acestep-v15-xl-turbo-diffusers),
+running 100% in the browser on WebGPU.
+
+The model runtime (`vendor/ace.worker.js`) is the WebGPU worker from the
+[Songpress Studio](https://huggingface.co/spaces/webml-community/songpress-studio) Space
+(Apache-2.0; bundled third-party licenses in `vendor/LICENSE-Diffusers-js.txt`).
+The UI (`index.html`, `style.css`, `app.js`) and `vendor/worker-shim.js` are new. The shim
+wraps the worker so finished audio comes back as raw bytes rather than a Blob, because
+large Blobs become unreadable when browser storage is full (as it can be after caching the model).
+Tracks are re-encoded as 16-bit WAV.
+
+Live version: https://serger92.github.io/rubato/ (needs a WebGPU browser; the model is about 10.7 GB, downloaded once).
+Licensing of the vendored engine: see `vendor/NOTICE.md`.
+
+## Run
+
+Any static server works (WebGPU needs `localhost` or HTTPS):
+
+    python3 -m http.server 8765 --bind 127.0.0.1
+
+then open http://127.0.0.1:8765 in Chrome/Edge 113+ or Safari 26+.
+
+First load downloads ~10.7 GB of weights from Hugging Face into the browser cache.
+A GPU with plenty of memory is needed; "Low-VRAM mode" offloads weights to CPU memory.
+
+## Features
+
+- Tracks are saved in the browser (IndexedDB) and come back on the next visit.
+- Generate 1–4 variations at once. With a fixed seed they use seed, seed+1, …
+- Queue: "Generate" adds the current settings to a queue, even while another job runs.
+  Waiting jobs can be removed; "Stop current" skips to the next one.
+- Waveform (loudness) for each track; click or drag on it to seek.
+- Download each track as WAV (16-bit) or MP3 (192 kbps, encoded in the browser).
+- Five colour themes (Nocturne, Lagoon, Neon, Glacier, Lilac) and a French / English interface,
+  both remembered in the browser. Strings live in `i18n.js`.
+- Tags: click genre, mood, instrument, voice and production tags to build the description (written in English for the model).
+- A/B compare: variations of one batch get "Compare takes" buttons that switch to another take at the same moment.
+- Deleting a track can be undone for 8 seconds (button in the message, or Ctrl/Cmd+Z).
+- Progress in the tab title, "✓ ready" when tracks finish while you're elsewhere, and a system notification if you allow it.
+- Time left for the current track and the whole queue, from the speeds measured on your machine (shown after the first generation).
+- Favourites, search (titles, descriptions, lyrics) and renaming. A storage gauge with a button that deletes every non-favourite.
+- MP3 files carry the title, description, lyrics, BPM, seed and a generated cover (ID3v2.3).
+- Lyrics helper: buttons to insert [Verse], [Chorus]…, and a warning when the lyrics are too long for the duration.
+- Low-VRAM mode is on by default (needed in Safari on a 16 GB Mac); the choice is remembered.
+- Language and colour theme live in the settings menu (gear icon, top right).
+- "Console" interface: tracks are lanes with large waveforms, the composer is a dock at the bottom (Style, Lyrics and Advanced tabs, settings as small controls, Cmd/Ctrl+Enter to generate). The top bar shows the model state and the playback time. The dock can be collapsed; on phones it joins the page flow.
+- Engine patch: `vendor/ace.worker.js` now accepts `input.num_inference_steps` (the original always used 8; 8 is still the default).
+- Speed setting (Advanced tab): Quality (8 steps), Balanced (6) or Fast (4), remembered; the time estimate is learned per speed. The old "prompt adherence" (guidance) slider was removed: the turbo model ignores it.
+- After a failed take the engine unloads the model; the interface now says so and offers to load it again.
+- Takes of one request stay grouped for A/B across page reloads (older mixed groups are split on load).

@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="nocturne">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rubato</title>
+<script>
+  // Apply the saved theme before first paint.
+  try { const th = localStorage.getItem("tapeloop.theme"); if (th) document.documentElement.dataset.theme = th; } catch {}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="rec" aria-hidden="true"></span><span class="wordmark">Rubato</span></div>
+  <div class="lcd" aria-live="polite">
+    <span class="lcd-cell"><span data-i18n="model.title"></span> <b id="lcdModel"></b></span>
+    <span class="lcd-cell" id="lcdVram" data-i18n="lcd.lowvram"></span>
+    <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    <span class="lcd-cell time" id="lcdTime">0:00 / 0:00</span>
+  </div>
+  <button type="button" class="icon-btn gear" id="settingsBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="settingsPanel" data-i18n-title="settings.title">
+    <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="M10.3 3h3.4l.5 2.4 1.7.9 2.3-.8 1.7 2.9-1.8 1.6v2l1.8 1.6-1.7 2.9-2.3-.8-1.7.9-.5 2.4h-3.4l-.5-2.4-1.7-.9-2.3.8-1.7-2.9L6.1 14v-2L4.3 10.4 6 7.5l2.3.8 1.7-.9z"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+  </button>
+</header>
+<div class="settings-panel" id="settingsPanel" role="dialog" aria-labelledby="settingsTitle" hidden>
+  <h2 id="settingsTitle" data-i18n="settings.title"></h2>
+  <div class="set-row">
+    <span class="set-label" data-i18n="lang.label"></span>
+    <div class="seg" role="radiogroup" data-i18n-title="lang.label" id="langSeg">
+      <button type="button" role="radio" data-lang="fr">Français</button>
+      <button type="button" role="radio" data-lang="en">English</button>
+    </div>
+  </div>
+  <div class="set-row col">
+    <span class="set-label" data-i18n="theme.label"></span>
+    <div class="themes" role="radiogroup" data-i18n-title="theme.label" id="themes"></div>
+  </div>
+</div>
+
+<section class="model" id="modelPanel" aria-live="polite">
+  <span class="dot" id="modelDot" aria-hidden="true"></span>
+  <div class="model-text">
+    <strong data-i18n="model.title"></strong>
+    <span id="modelStatus"></span>
+    <span class="hint" id="loadDetail"></span>
+    <div class="progress" id="loadBar" hidden><div></div></div>
+  </div>
+  <label class="toggle" data-i18n-title="model.lowvramTip">
+    <input type="checkbox" id="offload" checked><span class="track-sw" aria-hidden="true"></span>
+    <span data-i18n="model.lowvram"></span>
+  </label>
+  <button id="loadBtn" class="btn btn-solid" type="button"></button>
+</section>
+
+<main class="session">
+
+  <div class="sess-head">
+    <h1 data-i18n="tracks.title"></h1>
+    <span class="hint" id="storageText"></span>
+    <div class="meter-sm" id="storage" hidden aria-hidden="true"><div id="storageMeter"></div></div>
+    <div class="lib-tools" id="libTools" hidden>
+      <input type="search" id="search" data-i18n-ph="lib.search">
+      <button type="button" id="favFilter" class="btn small fav-filter" aria-pressed="false">
+        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" fill="currentColor"/></svg>
+        <span data-i18n="lib.favs"></span>
+      </button>
+      <button type="button" id="tidy" class="btn btn-ghost small" data-i18n="storage.tidy"></button>
+      <button type="button" id="clearAll" class="btn btn-ghost small" hidden data-i18n="tracks.clear"></button>
+    </div>
+  </div>
+  <p class="hint no-match" id="noMatch" hidden data-i18n="lib.noMatch"></p>
+  <div class="empty" id="emptyMsg">
+    <svg viewBox="0 0 240 48" aria-hidden="true"><g id="emptyWave"></g></svg>
+    <p data-i18n="tracks.empty"></p>
+  </div>
+  <ol id="tracks"></ol>
+  <footer class="hint" id="footer"></footer>
+</main>
+
+<form id="form" class="dock" autocomplete="off">
+  <div class="dock-status">
+    <span class="hint" id="genDetail"></span>
+    <div class="progress" id="genBar" hidden><div></div></div>
+    <span class="hint eta" id="genEta"></span>
+    <button id="stopBtn" class="btn btn-ghost small" type="button" hidden data-i18n="gen.stop"></button>
+    <button type="button" class="btn btn-ghost small q-toggle" id="queueBtn" aria-expanded="false" aria-controls="queueBox" hidden><span id="queueCount"></span></button>
+    <button type="button" class="icon-btn mini-dock" id="dockMin" aria-expanded="true" data-i18n-title="dock.toggle">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+  <section class="queue" id="queueBox" hidden>
+    <div class="q-head"><span class="hint" data-i18n="queue.title"></span>
+      <button type="button" id="clearQueue" class="btn btn-ghost small" data-i18n="queue.clear"></button></div>
+    <ol id="queue"></ol>
+  </section>
+
+  <div class="dock-body" id="dockBody">
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tab-style" aria-controls="pane-style" aria-selected="true" data-i18n="dock.style"></button>
+      <button type="button" role="tab" id="tab-lyrics" aria-controls="pane-lyrics" aria-selected="false" data-i18n="dock.lyrics"></button>
+      <button type="button" role="tab" id="tab-adv" aria-controls="pane-adv" aria-selected="false" data-i18n="dock.adv"></button>
+      <div class="presets"><span class="hint" data-i18n="presets.label"></span><div id="presetList"></div></div>
+    </div>
+    <div class="dock-row">
+      <div class="panes">
+        <div class="pane" role="tabpanel" id="pane-style" aria-labelledby="tab-style">
+          <textarea id="prompt" rows="2" required data-i18n-ph="field.stylePh" aria-labelledby="tab-style"></textarea>
+          <details class="tagbox">
+            <summary><span data-i18n="tags.title"></span> <span class="hint" data-i18n="tags.hint"></span></summary>
+            <div id="tagGroups"></div>
+          </details>
+        </div>
+        <div class="pane" role="tabpanel" id="pane-lyrics" aria-labelledby="tab-lyrics" hidden>
+          <div class="lyr-tools" id="lyrTools"></div>
+          <textarea id="lyrics" rows="4" placeholder="[Instrumental]" aria-labelledby="tab-lyrics"></textarea>
+          <div class="lyr-foot">
+            <span class="hint lyr-count" id="lyrCount" aria-live="polite"></span>
+            <label class="inline"><span class="hint" data-i18n="field.vocal"></span>
+              <select id="lang">
+                <option value="en" data-i18n="vl.en"></option><option value="fr" data-i18n="vl.fr"></option><option value="es" data-i18n="vl.es"></option>
+                <option value="de" data-i18n="vl.de"></option><option value="it" data-i18n="vl.it"></option><option value="pt" data-i18n="vl.pt"></option>
+                <option value="ja" data-i18n="vl.ja"></option><option value="ko" data-i18n="vl.ko"></option><option value="zh" data-i18n="vl.zh"></option>
+                <option value="ru" data-i18n="vl.ru"></option>
+              </select></label>
+          </div>
+          <span class="hint" data-i18n="field.lyricsHint"></span>
+        </div>
+        <div class="pane adv" role="tabpanel" id="pane-adv" aria-labelledby="tab-adv" hidden>
+          <label class="knob wide"><span class="k-label" data-i18n="adv.speed"></span>
+            <select id="steps" data-i18n-title="adv.speedTip">
+              <option value="8" data-i18n="speed.8"></option><option value="6" data-i18n="speed.6"></option><option value="4" data-i18n="speed.4"></option>
+            </select></label>
+          <div class="knob wide"><span class="k-label"><span data-i18n="adv.shift"></span> <output id="shOut"></output></span>
+            <input type="range" id="shift" min="1" max="6" step="0.5" value="3"></div>
+          <label class="knob"><span class="k-label" data-i18n="field.timesig"></span>
+            <select id="timesig">
+              <option value="" data-i18n="ts.auto"></option><option value="4">4/4</option><option value="3">3/4</option><option value="6">6/8</option><option value="2">2/4</option>
+            </select></label>
+          <p class="hint" data-i18n="adv.note"></p>
+        </div>
+      </div>
+
+      <div class="knobs">
+        <div class="knob span2"><span class="k-label"><span data-i18n="field.duration"></span> <output id="durOut"></output></span>
+          <input type="range" id="duration" min="10" max="240" step="5" value="60" aria-labelledby="durOut"></div>
+        <label class="knob"><span class="k-label" data-i18n="field.takes"></span>
+          <select id="variants" data-i18n-title="takes.tip">
+            <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+          </select></label>
+        <label class="knob"><span class="k-label" data-i18n="field.bpm"></span>
+          <input type="number" id="bpm" min="40" max="220" data-i18n-ph="field.auto"></label>
+        <label class="knob"><span class="k-label" data-i18n="field.key"></span>
+          <input type="text" id="keyscale" list="keys" data-i18n-ph="field.auto"></label>
+        <div class="knob"><label class="k-label" for="seed" data-i18n="field.seed"></label>
+          <span class="with-btn">
+            <input type="number" id="seed" min="0" max="2147483647" data-i18n-ph="field.random">
+            <button type="button" class="icon-btn" id="dice" data-i18n-title="field.dice">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="8.5" r="1.4" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></svg>
+            </button>
+          </span></div>
+        <datalist id="keys"></datalist>
+      </div>
+
+      <button id="genBtn" class="go" type="submit" disabled><span class="go-dot" aria-hidden="true"></span><span id="genLabel"></span><kbd id="genKbd"></kbd></button>
+    </div>
+  </div>
+</form>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden>
+  <span id="toastMsg"></span>
+  <button type="button" class="btn small" id="toastUndo"></button>
+  <span class="toast-bar" aria-hidden="true"></span>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
