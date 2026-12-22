@@ -618,7 +618,7 @@ function download(url, name) {
 }
 
 // ---------- MP3 export (lamejs, loaded on first use) ----------
-const LAME_URL = "https://cdn.jsdelivr.net/npm/@breezystack/lamejs@1.2.7/+esm";
+const LAME_URL = "./vendor/lamejs.js"; // @breezystack/lamejs 1.2.7
 let lame;
 async function wavToMp3(wav, onProgress, kbps = 192) {
   lame ??= import(LAME_URL);
@@ -1148,7 +1148,10 @@ async function restoreHistory() {
   try {
     const all = (await dbAll()).sort((a, b) => a.createdAt - b.createdAt);
     await splitOldBatches(all);
-    for (const rec of all) await renderTrack(rec);
+    for (const rec of all) {
+      try { await renderTrack(rec); } // one bad record must not hide the others
+      catch (e) { console.warn("Could not show a track:", rec?.id, e); }
+    }
   } catch (e) { console.warn("Could not read history:", e); }
   updateEmpty();
 }
@@ -1397,8 +1400,8 @@ $("backupFile").onchange = async () => {
       if (r.failed) { failed++; continue; }
       try { await dbPut(r.rec); } catch { full = true; break; }
       have.add(r.rec.id);
-      await renderTrack(r.rec);
-      added++;
+      try { await renderTrack(r.rec); added++; }
+      catch (e) { console.warn("Could not show a restored track:", e); failed++; await dbDelete(r.rec.id).catch(() => {}); }
     }
     if (THEMES.some(x => x.id === b.settings.theme)) setTheme(b.settings.theme);
     if (["4", "6", "8"].includes(b.settings.steps)) { $("steps").value = b.settings.steps; $("steps").dispatchEvent(new Event("change")); }

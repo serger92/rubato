@@ -5,6 +5,8 @@ import { clean, isNoop } from "./audio-edit.js";
 
 const enc = new TextEncoder(), dec = new TextDecoder();
 const MAX_ZIP = 0xffffffff; // classic ZIP limit: 4 GB
+// A backup may come from someone else: refuse sizes no real one reaches (the longest track is about 46 MB).
+const MAX_JSON = 64e6, MAX_WAV = 200e6, MAX_TRACKS = 20000;
 
 const CRC = new Uint32Array(256);
 for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; CRC[n] = c >>> 0; }
@@ -50,6 +52,21 @@ async function zip(files, onProgress) {
   return [...parts, ...central, end];
 }
 
+// Stops as soon as the output is too large, whatever size the file claims.
+async function inflate(raw, max) {
+  const reader = raw.stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader(), parts = [];
+  let size = 0;
+  for (let r; !(r = await reader.read()).done;) {
+    size += r.value.length;
+    if (size > max) { reader.cancel().catch(() => {}); throw new Error("too large"); }
+    parts.push(r.value);
+  }
+  const out = new Uint8Array(size);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out.buffer;
+}
+
 // Reads the directory only; each file is read from disk when asked for.
 async function unzip(file) {
   const tailAt = Math.max(0, file.size - 65557);
@@ -67,15 +84,16 @@ async function unzip(file) {
     entries.set(dec.decode(new Uint8Array(dir.buffer, p + 46, n)), { method, crc, csize, local });
     p += 46 + n + x + c;
   }
-  return async (name) => {
+  return async (name, max) => {
     const en = entries.get(name);
     if (!en) throw new Error("missing");
+    if (en.csize > max) throw new Error("too large");
     const h = new DataView(await file.slice(en.local, en.local + 30).arrayBuffer());
     const start = en.local + 30 + h.getUint16(26, true) + h.getUint16(28, true);
     const raw = file.slice(start, start + en.csize);
     // Someone may have re-zipped the folder with compression.
     const buf = en.method === 8
-      ? await new Response(raw.stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer()
+      ? await inflate(raw, max)
       : await raw.arrayBuffer();
     if (crc32(new Uint8Array(buf)) !== en.crc) throw new Error("damaged");
     return buf;
@@ -97,36 +115,38 @@ export async function makeBackup(recs, settings, onProgress) {
 }
 
 const str = (x, max) => typeof x === "string" ? x.slice(0, max) : undefined;
-const finite = (x) => typeof x === "number" && Number.isFinite(x) ? x : undefined;
+const within = (x, min, max) => typeof x === "number" && x >= min && x <= max ? x : undefined; // also refuses NaN
+const whole = (x, min, max) => Number.isInteger(x) ? within(x, min, max) : undefined;
 function cleanTrack(m) { // keep known fields of the right type only
   const i = m?.input;
-  if (!str(m?.id, 200) || !finite(m.createdAt) || !i || typeof i.prompt !== "string") return null;
+  if (!str(m?.id, 200) || !within(m.createdAt, 0, 8.64e15) || !i || typeof i.prompt !== "string") return null;
   const input = {
     prompt: str(i.prompt, 5000), lyrics: str(i.lyrics, 20000) ?? "[Instrumental]", vocal_language: str(i.vocal_language, 10) ?? "en",
-    audio_duration: finite(i.audio_duration) ?? 60, shift: finite(i.shift) ?? 3, num_inference_steps: finite(i.num_inference_steps) ?? 8,
+    audio_duration: within(i.audio_duration, 1, 3600) ?? 60, shift: within(i.shift, 0, 20) ?? 3, num_inference_steps: whole(i.num_inference_steps, 1, 100) ?? 8,
   };
-  if (finite(i.bpm)) input.bpm = i.bpm;
+  if (within(i.bpm, 1, 1000)) input.bpm = i.bpm;
   if (str(i.keyscale, 40)) input.keyscale = str(i.keyscale, 40);
   if (str(i.timesignature, 10)) input.timesignature = str(i.timesignature, 10);
   return {
-    id: str(m.id, 200), createdAt: m.createdAt, title: str(m.title, 200) || "Rubato", input, seed: finite(m.seed) ?? 0,
-    secs: finite(m.secs) ?? 0, batch: str(m.batch, 100) ?? null, variation: str(m.variation, 20) ?? null, fav: m.fav === true,
+    id: str(m.id, 200), createdAt: m.createdAt, title: str(m.title, 200) || "Rubato", input, seed: whole(m.seed, 0, 0xffffffff) ?? 0,
+    secs: within(m.secs, 0, 1e6) ?? 0, batch: str(m.batch, 100) ?? null, variation: str(m.variation, 20) ?? null, fav: m.fav === true,
     edit: m.edit && typeof m.edit === "object" ? m.edit : null, // checked against the audio below
   };
 }
 function isPcm16Wav(buf) {
   if (buf.byteLength < 46) return false;
   const v = new DataView(buf);
-  return v.getUint32(0) === 0x52494646 && v.getUint32(8) === 0x57415645 && v.getUint16(20, true) === 1
-    && v.getUint16(34, true) === 16 && [1, 2].includes(v.getUint16(22, true)) && v.getUint32(24, true) > 0;
+  return !!(v.getUint32(0) === 0x52494646 && v.getUint32(8) === 0x57415645 && v.getUint16(20, true) === 1
+    && v.getUint16(34, true) === 16 && [1, 2].includes(v.getUint16(22, true)) && within(v.getUint32(24, true), 8000, 192000)
+    && buf.byteLength - 44 >= 0.1 * v.getUint32(24, true) * 2 * v.getUint16(22, true)); // at least 0.1 s
 }
 
 // → {settings, count, tracks()}; tracks() yields a record, or null for a track that can't be read.
 export async function readBackup(file) {
   let read, m;
-  try { read = await unzip(file); m = JSON.parse(dec.decode(await read("rubato.json"))); }
+  try { read = await unzip(file); m = JSON.parse(dec.decode(await read("rubato.json", MAX_JSON))); }
   catch (e) { throw e.name === "NotReadableError" ? e : new Error("bad-file"); } // unreadable ≠ damaged
-  if (m?.app !== "rubato" || !Array.isArray(m.tracks)) throw new Error("bad-file");
+  if (m?.app !== "rubato" || !Array.isArray(m.tracks) || m.tracks.length > MAX_TRACKS) throw new Error("bad-file");
   if (m.version !== 1) throw new Error("newer");
   return {
     settings: m.settings ?? {}, count: m.tracks.length,
@@ -135,7 +155,7 @@ export async function readBackup(file) {
         const rec = cleanTrack(raw);
         if (rec && skip(rec.id)) { yield { skipped: true }; continue; }
         try {
-          const wav = rec && await read(raw.file);
+          const wav = rec && await read(raw.file, MAX_WAV);
           if (!wav || !isPcm16Wav(wav)) { yield { failed: true }; continue; }
           if (rec.edit) {
             const v = new DataView(wav), secs = (wav.byteLength - 44) / (2 * v.getUint16(22, true) * v.getUint32(24, true));

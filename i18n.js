@@ -99,7 +99,7 @@ const STRINGS = {
     "edit.note": "The original is kept: you can come back to it any time.", "edit.cancel": "Cancel", "edit.save": "Save",
     "track.reuse": "Reuse settings", "track.delete": "Delete", "track.mp3Fail": "MP3 failed",
 
-    "footer.model": "Model: {model} (MIT). WebGPU runtime from {space} (Apache-2.0), see {licenses}. MP3 export uses {lame} (LGPL-3.0), loaded from jsDelivr on first use.",
+    "footer.model": "Model: {model} (MIT). WebGPU runtime from {space} (Apache-2.0), see {licenses}. MP3 export uses {lame} (LGPL-3.0).",
     "footer.licenses": "licenses",
     "tags.title": "Tags", "tags.hint": "Click to add to the description (in English, for the model).",
     "tags.genre": "Genre", "tags.mood": "Mood", "tags.inst": "Instruments", "tags.voice": "Voice", "tags.prod": "Production",
@@ -215,7 +215,7 @@ const STRINGS = {
     "edit.note": "L'original est conservé : vous pouvez y revenir à tout moment.", "edit.cancel": "Annuler", "edit.save": "Enregistrer",
     "track.reuse": "Réutiliser les réglages", "track.delete": "Supprimer", "track.mp3Fail": "Échec MP3",
 
-    "footer.model": "Modèle : {model} (MIT). Moteur WebGPU de {space} (Apache-2.0), voir les {licenses}. L'export MP3 utilise {lame} (LGPL-3.0), chargé depuis jsDelivr à la première utilisation.",
+    "footer.model": "Modèle : {model} (MIT). Moteur WebGPU de {space} (Apache-2.0), voir les {licenses}. L'export MP3 utilise {lame} (LGPL-3.0).",
     "footer.licenses": "licences",
     "tags.title": "Étiquettes", "tags.hint": "Cliquez pour ajouter à la description (en anglais, pour le modèle).",
     "tags.genre": "Genre", "tags.mood": "Ambiance", "tags.inst": "Instruments", "tags.voice": "Voix", "tags.prod": "Production",

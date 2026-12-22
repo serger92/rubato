@@ -33,7 +33,7 @@ A GPU with plenty of memory is needed; "Low-VRAM mode" offloads weights to CPU m
 - Queue: "Generate" adds the current settings to a queue, even while another job runs.
   Waiting jobs can be removed; "Stop current" skips to the next one.
 - Waveform (loudness) for each track; click or drag on it to seek.
-- Download each track as WAV (16-bit) or MP3 (192 kbps, encoded in the browser).
+- Download each track as WAV (16-bit) or MP3 (192 kbps, encoded in the browser with the bundled lamejs).
 - Five colour themes (Nocturne, Lagoon, Neon, Glacier, Lilac) and a French / English interface,
   both remembered in the browser. Strings live in `i18n.js`.
 - Tags: click genre, mood, instrument, voice and production tags to build the description (written in English for the model).
@@ -56,3 +56,4 @@ A GPU with plenty of memory is needed; "Low-VRAM mode" offloads weights to CPU m
 - Examples in `examples/`: MP3 files made with the app at 8 steps, with their settings and waveforms in `examples.json`.
 - Sound editor (track menu): trim, fades and loudness matching (ITU-R BS.1770, -14 LUFS, peaks kept under -1 dBFS), see `audio-edit.js`. Edits are stored as settings; the original audio is never changed.
 - Installable, opens offline, and updates all files at once: `sw.js` keeps one complete version, checked file by file against fingerprints, and `pwa.js` offers the next one when nothing is running. **Before each release run `python3 tools/release.py`** (it writes the fingerprints; without it nobody gets the update). On `localhost` the offline copy is off unless the address contains `?sw`. Icons come from `tools/icons.py`.
+- Security: a Content Security Policy lets only this site's own files run; the font (`fonts/`) and MP3 encoder are bundled, so the page contacts no third party except Hugging Face for the model. Backups are treated as untrusted (types, ranges and sizes are checked). Pages at the same address (`*.github.io/other-repo`) share this browser storage: a service worker there must delete only its own caches.
