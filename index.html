@@ -8,9 +8,13 @@
   // Apply the saved theme before first paint.
   try { const th = localStorage.getItem("tapeloop.theme"); if (th) document.documentElement.dataset.theme = th; } catch {}
 </script>
+<meta name="theme-color" content="#111317">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="48x48" href="icons/favicon-48.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap">
+<link rel="stylesheet" crossorigin href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -49,6 +53,17 @@
     <p class="hint" id="backupStatus" role="status"></p>
     <input type="file" id="backupFile" accept=".zip,application/zip" hidden>
   </div>
+  <div class="set-row col" id="installRow" hidden>
+    <span class="set-label" data-i18n="install.title"></span>
+    <p class="hint" id="installHint"></p>
+    <button type="button" class="btn" id="installBtn" data-i18n="install.btn" hidden></button>
+  </div>
+</div>
+
+<div class="update" id="update" role="status" hidden>
+  <span id="updateMsg"></span>
+  <button type="button" class="btn small btn-ghost" id="updateLater" data-i18n="update.later"></button>
+  <button type="button" class="btn small btn-solid" id="updateNow" data-i18n="update.now"></button>
 </div>
 
 <section class="model" id="modelPanel" aria-live="polite">

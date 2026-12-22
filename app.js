@@ -8,6 +8,7 @@
 import { t, num, lang, setLang, applyI18n, onLangChange } from "./i18n.js";
 import { makeBackup, readBackup } from "./backup.js";
 import * as AE from "./audio-edit.js";
+import { initPwa, syncUpdate, syncInstall } from "./pwa.js";
 
 const $ = (id) => document.getElementById(id);
 const TOTAL_GB = 10.7;
@@ -24,6 +25,7 @@ const redrawers = new Set(); // waveforms to repaint when the theme changes
 
 function setTheme(id) {
   document.documentElement.dataset.theme = id;
+  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue("--top").trim();
   try { localStorage.setItem("tapeloop.theme", id); } catch {}
   for (const b of $("themes").children) b.setAttribute("aria-checked", String(b.dataset.themeId === id));
   requestAnimationFrame(() => { for (const fn of redrawers) fn(); paintRanges(); });
@@ -148,6 +150,7 @@ function setState(s) {
   $("lcdVram").hidden = !$("offload").checked;
   $("modelPanel").classList.toggle("compact", s === "ready" || s === "generating");
   $("compat").hidden = s !== "idle" || !$("compat").children.length;
+  syncUpdate();
 }
 
 function bar(el, ratio) {
@@ -1343,7 +1346,7 @@ async function loadExamples() {
 }
 
 // ---------- backup ----------
-function backupBusy(on) { for (const id of ["backupSave", "backupLoad", "emptyLoad"]) $(id).disabled = on; }
+function backupBusy(on) { for (const id of ["backupSave", "backupLoad", "emptyLoad"]) $(id).disabled = on; syncUpdate(); }
 const backupError = (e) => () => t({ "bad-file": "backup.badFile", newer: "backup.newer", "too-big": "backup.tooBig" }[e.message] ?? "backup.failed");
 
 $("backupSave").onclick = async () => {
@@ -1600,6 +1603,7 @@ function relabel() {
   updateLyricsCount();
   renderFooter();
   checkCompat();
+  syncUpdate(); syncInstall();
 }
 onLangChange(relabel);
 
@@ -1610,6 +1614,11 @@ show("genDetail", () => t("gen.needModel"));
 relabel();
 restoreHistory();
 loadExamples();
+initPwa({
+  // Never while something would be lost: a load, a generation, waiting jobs, a backup or restore.
+  canUpdate: () => (state === "idle" || state === "ready") && !current && !queue.length && !$("backupSave").disabled,
+  modelLoaded: () => state === "ready",
+});
 checkWebGPU().then((msg) => {
   if (!msg) return checkCompat();
   show("modelStatus", msg, "error");

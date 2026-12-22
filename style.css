@@ -360,6 +360,11 @@ body.busy .go-dot { animation: blink 1.2s ease-in-out infinite; }
 @keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 
 /* ---------- toast ---------- */
+.update {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px var(--pad) 0; padding: 10px 10px 10px 16px;
+  background: var(--deck); border: 1px solid color-mix(in srgb, var(--a1) 50%, var(--line)); border-radius: var(--r);
+}
+.update span { flex: 1 1 24ch; }
 .editor {
   width: min(820px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 20px; color: var(--ink);
   background: var(--deck); border: 1px solid var(--line); border-radius: var(--r-lg);
