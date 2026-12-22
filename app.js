@@ -6,6 +6,7 @@
 //   ← {type:'complete', buffer} | {type:'error', message} | {type:'cancelled'} | {type:'retry', attempt}
 
 import { t, num, lang, setLang, applyI18n, onLangChange } from "./i18n.js";
+import { makeBackup, readBackup } from "./backup.js";
 
 const $ = (id) => document.getElementById(id);
 const TOTAL_GB = 10.7;
@@ -133,7 +134,7 @@ function setState(s) {
   state = s;
   document.body.classList.toggle("busy", s === "loading" || s === "generating");
   const load = $("loadBtn"), gen = $("genBtn");
-  load.textContent = t({ idle: "model.load", loading: "model.cancel", ready: "model.unload", generating: "model.unload" }[s]);
+  load.textContent = t({ idle: needsAck() ? "model.loadAnyway" : "model.load", loading: "model.cancel", ready: "model.unload", generating: "model.unload" }[s]);
   load.disabled = s === "generating" || load.dataset.blocked === "1";
   load.classList.toggle("stop", s !== "idle");
   $("modelDot").className = "dot " + ({ loading: "loading", ready: "ready", generating: "ready" }[s] ?? "");
@@ -145,6 +146,7 @@ function setState(s) {
   $("lcdModel").textContent = t(`lcd.${s}`);
   $("lcdVram").hidden = !$("offload").checked;
   $("modelPanel").classList.toggle("compact", s === "ready" || s === "generating");
+  $("compat").hidden = s !== "idle" || !$("compat").children.length;
 }
 
 function bar(el, ratio) {
@@ -159,13 +161,53 @@ async function checkWebGPU() {
   try {
     const a = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
     if (!a) return () => t("gpu.noAdapter");
+    softwareGpu = !!(a.info?.isFallbackAdapter ?? a.isFallbackAdapter);
   } catch (e) { return () => t("gpu.failed", { msg: e.message }); }
   return null;
+}
+
+// ---------- compatibility check, before the 10.7 GB download ----------
+// Warnings need a second click ("Load anyway"), except on a machine where a track was already made.
+const WORKED_KEY = "tapeloop.worked";
+const isPhone = navigator.userAgentData?.mobile ?? (/Android|iPhone|iPad|iPod/.test(navigator.userAgent)
+  || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)); // iPads claim to be Macs
+let softwareGpu = false, compat = [], compatAck = false, compatSeq = 0;
+const needsAck = () => !compatAck && compat.some(c => c.level === "warn");
+
+async function checkCompat() {
+  const seq = ++compatSeq, found = [];
+  let worked = false;
+  try { worked = localStorage.getItem(WORKED_KEY) === "1"; } catch {}
+  if (isPhone) found.push({ level: "warn", key: "compat.phone" });
+  if (softwareGpu) found.push({ level: "warn", key: "compat.software" });
+  if (navigator.deviceMemory < 8) found.push({ level: "warn", key: "compat.memory", args: { n: navigator.deviceMemory } });
+  let cached = false;
+  try {
+    const { usage = 0, quota } = await navigator.storage.estimate();
+    const need = TOTAL_GB * 1e9;
+    cached = usage > need * 0.95;
+    if (quota && !cached && quota < need && !isPhone) // what's stored so far is part of the model or small next to it
+      found.push($("offload").checked
+        ? { level: "warn", key: "compat.space", args: { quota: num(quota / 1e9, 1), total: num(TOTAL_GB, 1) } }
+        : { level: "info", key: "compat.noCache", args: { quota: num(quota / 1e9, 1), total: num(TOTAL_GB, 1) } });
+  } catch {}
+  if (seq !== compatSeq) return;
+  if (worked) compatAck = true;
+  if (!found.some(c => c.level === "warn")) found.unshift({ level: "ok", key: "compat.ok" });
+  compat = worked && (cached || found[0].level === "ok") ? found.filter(c => c.level === "info") : found;
+  renderCompat();
+}
+function renderCompat() {
+  $("compat").replaceChildren(...compat.map(c => {
+    const li = document.createElement("li"); li.className = c.level; li.textContent = t(c.key, c.args); return li;
+  }));
+  setState(state);
 }
 
 // ---------- load / unload ----------
 $("loadBtn").onclick = async () => {
   if (state === "loading") return cancel();
+  compatAck = true;
   if (state === "ready") {
     setState("loading");
     show("modelStatus", () => t("model.unloading"));
@@ -406,6 +448,7 @@ async function pump() {
         wav: await blobBytes(wav),
       }, { autoplay: made === 0 && !anyPlaying() });
       made++;
+      try { localStorage.setItem(WORKED_KEY, "1"); } catch {}
     }
     const s = Number(((performance.now() - tJob) / 1000).toFixed(1));
     show("genDetail", job.stopped ? () => made ? t("gen.stoppedKept", { n: made }) : t("gen.stopped")
@@ -508,7 +551,7 @@ async function askNotify() {
   try { await Notification.requestPermission(); } catch {}
 }
 
-const anyPlaying = () => [...document.querySelectorAll("#tracks audio")].some(a => !a.paused);
+const anyPlaying = () => [...document.querySelectorAll(".track audio")].some(a => !a.paused);
 
 // ---------- audio helpers ----------
 function titleFrom(prompt) {
@@ -553,12 +596,16 @@ const blobBytes = (b) => b.__bytes ?? b.arrayBuffer();
 async function urlFromBytes(bytes, type) {
   const blob = new Blob([bytes], { type });
   try { await blob.arrayBuffer(); return URL.createObjectURL(blob); }
-  catch {
-    const u8 = new Uint8Array(bytes);
+  catch { return dataUrl(new Uint8Array(bytes), type); }
+}
+function dataUrl(u8, type) {
+  const out = [], STEP = 0x8000 * 3; // a multiple of 3, so the base64 pieces join cleanly
+  for (let i = 0; i < u8.length; i += STEP) {
     let bin = "";
-    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
-    return `data:${type};base64,${btoa(bin)}`;
+    for (let j = i, end = Math.min(i + STEP, u8.length); j < end; j += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(j, Math.min(j + 0x8000, end)));
+    out.push(btoa(bin));
   }
+  return `data:${type};base64,${out.join("")}`;
 }
 function download(url, name) {
   const a = document.createElement("a");
@@ -712,8 +759,8 @@ function peaksFromWav(wav, buckets) {
   return peaks;
 }
 
-function attachWaveform(canvas, audio, wav, onTick) {
-  const peaks = peaksFromWav(wav, 1000);
+function attachWaveform(canvas, audio, source, onTick) {
+  const peaks = Array.isArray(source) ? source : peaksFromWav(source, 1000);
   if (!peaks) { canvas.remove(); return () => {}; }
   const draw = () => {
     const dpr = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
@@ -786,11 +833,13 @@ function updateEmpty() {
   $("emptyMsg").hidden = !!n;
   $("clearAll").hidden = !n;
   $("libTools").hidden = !n;
+  syncExamples(!n);
   applyFilter();
   updateStorage();
 }
 
 async function addTrack(rec, { autoplay = false } = {}) {
+  navigator.storage?.persist?.().catch(() => {}); // ask the browser not to evict saved tracks
   let saved = true;
   try { await dbPut(rec); } catch (e) { saved = false; console.warn("History save failed:", e); }
   const li = await renderTrack(rec, saved);
@@ -873,6 +922,13 @@ addEventListener("keydown", (e) => {
     e.preventDefault(); pendingDelete.undo();
   }
 });
+
+function reuseSettings(input, seed) {
+  fill(input); $("seed").value = seed;
+  setDock(true); selectTab("style");
+  $("prompt").focus({ preventScroll: true });
+  $("form").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" });
+}
 
 async function renderTrack(rec, saved = true) {
   const { input, seed } = rec;
@@ -963,12 +1019,12 @@ async function renderTrack(rec, saved = true) {
   };
   play.onclick = () => {
     if (audio.paused) {
-      for (const a of document.querySelectorAll("#tracks audio")) if (a !== audio) a.pause();
+      for (const a of document.querySelectorAll(".track audio")) if (a !== audio) a.pause();
       audio.play().catch(() => {});
     } else audio.pause();
   };
   audio.addEventListener("play", () => {
-    for (const a of document.querySelectorAll("#tracks audio")) if (a !== audio) a.pause();
+    for (const a of document.querySelectorAll(".track audio")) if (a !== audio) a.pause();
     nowAudio = audio;
     sync();
   });
@@ -1024,10 +1080,7 @@ async function renderTrack(rec, saved = true) {
   };
   li.querySelector('[data-act="reuse"]').onclick = () => {
     li.querySelector(".more").open = false;
-    fill(input); $("seed").value = seed;
-    setDock(true); selectTab("style");
-    $("prompt").focus({ preventScroll: true });
-    $("form").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" });
+    reuseSettings(input, seed);
   };
   li.querySelector('[data-act="remove"]').onclick = () => {
     li.querySelector(".more").open = false;
@@ -1057,10 +1110,11 @@ async function renderTrack(rec, saved = true) {
 
 $("clearAll").onclick = async () => {
   if (!confirm(t("tracks.confirm"))) return;
-  for (const a of document.querySelectorAll("#tracks audio")) a.pause();
+  for (const a of document.querySelectorAll(".track audio")) a.pause();
   pendingDelete?.commit();
   await dbClear().catch(() => {});
   trackRenderers.clear(); redrawers.clear(); batches.clear();
+  for (const ex of examples) redrawers.add(ex.redraw);
   $("tracks").replaceChildren(); updateEmpty();
 };
 
@@ -1072,6 +1126,141 @@ async function restoreHistory() {
   } catch (e) { console.warn("Could not read history:", e); }
   updateEmpty();
 }
+
+// ---------- examples (open while there are no tracks, folded below them otherwise) ----------
+const examples = [];
+let examplesOpen = null;
+function syncExamples(noTracks) {
+  if (examplesOpen === noTracks) return;
+  examplesOpen = noTracks;
+  $("examples").open = noTracks;
+}
+$("examples").addEventListener("toggle", () => { if (!$("examples").open) for (const ex of examples) ex.audio.pause(); });
+
+function renderExample(ex) {
+  const li = document.createElement("li");
+  li.className = "track example";
+  li.innerHTML = `
+    <span class="tab" aria-hidden="true"></span>
+    <div class="lane-name">
+      <button type="button" class="play">${PLAY}</button>
+      <div class="t-main"><h3 class="t-title"></h3><div class="chips"></div></div>
+    </div>
+    <div class="lane-wave">
+      <canvas class="wave" tabindex="0"></canvas>
+      <div class="t-sub"><span class="t-desc"></span><span class="t-time"><span class="cur">0:00</span> / <span class="dur"></span></span></div>
+    </div>
+    <div class="acts"><button type="button" class="btn small" data-act="reuse"></button></div>
+    <audio preload="metadata"></audio>`;
+  const audio = li.querySelector("audio"), play = li.querySelector(".play"), wave = li.querySelector(".wave");
+  audio.src = `examples/${ex.file}`;
+  li.style.setProperty("--hue", String(hueOf(ex.id)));
+  li.querySelector(".t-desc").textContent = ex.input.prompt;
+  li.querySelector(".dur").textContent = clock(ex.input.audio_duration);
+  const label = () => {
+    li.querySelector(".t-title").textContent = t(`preset.${ex.id}`);
+    const chips = [t("track.secs", { n: ex.input.audio_duration }), t("track.bpm", { n: ex.input.bpm }), ex.input.keyscale];
+    li.querySelector(".chips").replaceChildren(...chips.map(txt => { const c = document.createElement("span"); c.className = "chip"; c.textContent = txt; return c; }));
+    li.querySelector('[data-act="reuse"]').textContent = t("ex.reuse");
+    wave.title = t("track.seek"); wave.setAttribute("aria-label", wave.title);
+    sync();
+  };
+  const sync = () => {
+    play.innerHTML = audio.paused ? PLAY : PAUSE;
+    li.classList.toggle("playing", !audio.paused);
+    document.body.classList.toggle("playing", anyPlaying());
+    play.title = t(audio.paused ? "track.play" : "track.pause"); play.setAttribute("aria-label", play.title);
+  };
+  play.onclick = () => audio.paused ? audio.play().catch(() => {}) : audio.pause();
+  audio.addEventListener("play", () => {
+    for (const a of document.querySelectorAll(".track audio")) if (a !== audio) a.pause();
+    nowAudio = audio; sync();
+  });
+  audio.addEventListener("pause", sync);
+  audio.addEventListener("ended", sync);
+  li.querySelector('[data-act="reuse"]').onclick = () => reuseSettings(ex.input, ex.seed);
+  $("exampleList").append(li);
+  const cur = li.querySelector(".cur");
+  const redraw = attachWaveform(wave, audio, ex.peaks, () => {
+    cur.textContent = clock(audio.currentTime);
+    if (audio === nowAudio) $("lcdTime").textContent = `${clock(audio.currentTime)} / ${clock(audio.duration)}`;
+  });
+  redrawers.add(redraw); onLangChange(label); label();
+  examples.push({ audio, redraw });
+}
+async function loadExamples() {
+  try {
+    const list = await (await fetch("examples/examples.json")).json();
+    if (!list.length) return;
+    $("examples").hidden = false;
+    list.forEach(renderExample);
+  } catch (e) { console.warn("Examples unavailable:", e); }
+}
+
+// ---------- backup ----------
+function backupBusy(on) { for (const id of ["backupSave", "backupLoad", "emptyLoad"]) $(id).disabled = on; }
+const backupError = (e) => () => t({ "bad-file": "backup.badFile", newer: "backup.newer", "too-big": "backup.tooBig" }[e.message] ?? "backup.failed");
+
+$("backupSave").onclick = async () => {
+  const recs = [...$("tracks").children].map(li => li._rec);
+  if (!recs.length) return show("backupStatus", () => t("backup.nothing"));
+  backupBusy(true);
+  try {
+    const parts = await makeBackup(recs, { lang, theme: document.documentElement.dataset.theme, steps: $("steps").value },
+      (i, n) => show("backupStatus", () => t("backup.saving", { i, n })));
+    const size = parts.reduce((n, p) => n + p.length, 0), type = "application/zip", d = new Date();
+    let url;
+    try {
+      // When browser storage is full a Blob can be created but not read back: check before promising a file.
+      const blob = new Blob(parts, { type });
+      await blob.slice(0, 64).arrayBuffer(); await blob.slice(-64).arrayBuffer();
+      url = URL.createObjectURL(blob);
+    } catch (e) {
+      if (size > 300e6) throw e; // too long for a data: URL
+      url = dataUrl(concatBytes(parts), type);
+    }
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    download(url, `rubato-${day}.zip`);
+    if (url.startsWith("blob:")) setTimeout(() => URL.revokeObjectURL(url), 120000);
+    const n = recs.length;
+    show("backupStatus", () => t(n === 1 ? "backup.saved1" : "backup.saved", { n, size: fmtBytes(size) }));
+  } catch (e) { console.warn("Backup failed:", e); show("backupStatus", backupError(e), "error"); }
+  backupBusy(false);
+};
+
+$("backupLoad").onclick = $("emptyLoad").onclick = () => $("backupFile").click();
+$("backupFile").onchange = async () => {
+  const file = $("backupFile").files[0];
+  $("backupFile").value = "";
+  if (!file) return;
+  if ($("settingsPanel").hidden) $("settingsBtn").click(); // progress and result are shown there
+  backupBusy(true);
+  let added = 0, skipped = 0, failed = 0, full = false;
+  try {
+    pendingDelete?.commit();
+    const b = await readBackup(file);
+    const have = new Set([...$("tracks").children].map(li => li._rec.id));
+    let i = 0;
+    for await (const r of b.tracks(id => have.has(id))) {
+      i++;
+      const at = i;
+      show("backupStatus", () => t("backup.loading", { i: at, n: b.count }));
+      if (r.skipped) { skipped++; continue; }
+      if (r.failed) { failed++; continue; }
+      try { await dbPut(r.rec); } catch { full = true; break; }
+      have.add(r.rec.id);
+      await renderTrack(r.rec);
+      added++;
+    }
+    if (THEMES.some(x => x.id === b.settings.theme)) setTheme(b.settings.theme);
+    if (["4", "6", "8"].includes(b.settings.steps)) { $("steps").value = b.settings.steps; $("steps").dispatchEvent(new Event("change")); }
+    if (["fr", "en"].includes(b.settings.lang)) setLang(b.settings.lang);
+    navigator.storage?.persist?.().catch(() => {});
+    show("backupStatus", () => [t("backup.added", { n: added }), skipped && t("backup.skipped", { n: skipped }),
+      failed && t("backup.unreadable", { n: failed }), full && t("backup.full")].filter(Boolean).join(" "), failed || full ? "error" : undefined);
+  } catch (e) { console.warn("Restore failed:", e); show("backupStatus", backupError(e), "error"); }
+  backupBusy(false);
+};
 
 // ---------- empty state & footer ----------
 (function emptyWave() {
@@ -1248,7 +1437,7 @@ document.addEventListener("toggle", (e) => {
 document.addEventListener("pointerdown", (e) => {
   for (const d of document.querySelectorAll("details.more[open]")) if (!d.contains(e.target)) d.open = false;
 });
-$("offload").addEventListener("change", () => { $("lcdVram").hidden = !$("offload").checked; });
+$("offload").addEventListener("change", () => { $("lcdVram").hidden = !$("offload").checked; compatAck = false; checkCompat(); });
 
 // ---------- boot ----------
 function relabel() {
@@ -1265,6 +1454,7 @@ function relabel() {
   updateStorage();
   updateLyricsCount();
   renderFooter();
+  checkCompat();
 }
 onLangChange(relabel);
 
@@ -1274,8 +1464,9 @@ show("modelStatus", () => t("model.idle"));
 show("genDetail", () => t("gen.needModel"));
 relabel();
 restoreHistory();
+loadExamples();
 checkWebGPU().then((msg) => {
-  if (!msg) return;
+  if (!msg) return checkCompat();
   show("modelStatus", msg, "error");
   $("loadBtn").dataset.blocked = "1";
   $("loadBtn").disabled = true;

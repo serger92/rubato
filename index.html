@@ -39,6 +39,16 @@
     <span class="set-label" data-i18n="theme.label"></span>
     <div class="themes" role="radiogroup" data-i18n-title="theme.label" id="themes"></div>
   </div>
+  <div class="set-row col">
+    <span class="set-label" data-i18n="backup.title"></span>
+    <p class="hint" data-i18n="backup.hint"></p>
+    <div class="backup-btns">
+      <button type="button" class="btn" id="backupSave" data-i18n="backup.save"></button>
+      <button type="button" class="btn" id="backupLoad" data-i18n="backup.load"></button>
+    </div>
+    <p class="hint" id="backupStatus" role="status"></p>
+    <input type="file" id="backupFile" accept=".zip,application/zip" hidden>
+  </div>
 </div>
 
 <section class="model" id="modelPanel" aria-live="polite">
@@ -48,6 +58,7 @@
     <span id="modelStatus"></span>
     <span class="hint" id="loadDetail"></span>
     <div class="progress" id="loadBar" hidden><div></div></div>
+    <ul class="compat" id="compat" hidden></ul>
   </div>
   <label class="toggle" data-i18n-title="model.lowvramTip">
     <input type="checkbox" id="offload" checked><span class="track-sw" aria-hidden="true"></span>
@@ -76,8 +87,13 @@
   <div class="empty" id="emptyMsg">
     <svg viewBox="0 0 240 48" aria-hidden="true"><g id="emptyWave"></g></svg>
     <p data-i18n="tracks.empty"></p>
+    <button type="button" class="btn small" id="emptyLoad" data-i18n="backup.loadLong"></button>
   </div>
-  <ol id="tracks"></ol>
+  <ol id="tracks" class="lanes"></ol>
+  <details class="examples" id="examples" hidden>
+    <summary><h2 data-i18n="ex.title"></h2> <span class="hint" data-i18n="ex.hint"></span></summary>
+    <ol id="exampleList" class="lanes"></ol>
+  </details>
   <footer class="hint" id="footer"></footer>
 </main>
 

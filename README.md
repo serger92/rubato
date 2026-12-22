@@ -51,3 +51,6 @@ A GPU with plenty of memory is needed; "Low-VRAM mode" offloads weights to CPU m
 - Speed setting (Advanced tab): Quality (8 steps), Balanced (6) or Fast (4), remembered; the time estimate is learned per speed. The old "prompt adherence" (guidance) slider was removed: the turbo model ignores it.
 - After a failed take the engine unloads the model; the interface now says so and offers to load it again.
 - Takes of one request stay grouped for A/B across page reloads (older mixed groups are split on load).
+- Backup (Settings): saves every track, its settings and favourites to one ZIP (WAV files plus `rubato.json`, see `backup.js`); restoring skips tracks that are already there.
+- Compatibility check before the 10.7 GB download: WebGPU, browser storage, reported memory, phones and software rendering. Graphics memory can't be read from a web page.
+- Examples in `examples/`: MP3 files made with the app at 8 steps, with their settings and waveforms in `examples.json`.

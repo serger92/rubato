@@ -109,13 +109,16 @@ body.busy .meter i, body.playing .meter i { opacity: 1; animation: vu .9s ease-i
 /* settings popover */
 .settings-panel {
   position: fixed; right: var(--pad); top: 64px; z-index: 40; width: min(320px, calc(100vw - 32px));
-  display: flex; flex-direction: column; gap: 18px; padding: 18px;
+  display: flex; flex-direction: column; gap: 18px; padding: 18px; max-height: calc(100vh - 80px); overflow-y: auto;
   background: var(--deck); border: 1px solid var(--line); border-radius: var(--r-lg);
   box-shadow: 0 24px 50px -20px rgba(0, 0, 0, .6);
 }
 .settings-panel h2 { font-size: 16px; font-weight: 700; font-stretch: 112%; }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .set-row.col { flex-direction: column; align-items: stretch; }
+.set-row p { margin: 0; }
+.backup-btns { display: flex; gap: 6px; }
+.backup-btns .btn { flex: 1; }
 .set-label { font-size: 12.5px; color: var(--muted); }
 .seg { display: inline-flex; padding: 3px; border-radius: 8px; background: var(--field); border: 1px solid var(--line); }
 .seg button { border: 0; background: none; color: var(--muted); font-size: 12.5px; font-weight: 600; padding: 6px 11px; border-radius: 6px; cursor: pointer; }
@@ -149,6 +152,12 @@ body.busy .meter i, body.playing .meter i { opacity: 1; animation: vu .9s ease-i
 .model-text strong { font-weight: 700; }
 .model-text #modelStatus { color: var(--muted); }
 .model-text .progress { flex-basis: 100%; }
+.compat { flex-basis: 100%; list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 3px; font-size: 12.5px; color: var(--muted); }
+.compat li { padding-left: 18px; position: relative; max-width: 90ch; }
+.compat li::before { content: "✓"; position: absolute; left: 0; color: var(--a2); font-weight: 700; }
+.compat li.info::before { content: "i"; left: 4px; color: var(--muted); }
+.compat li.warn { color: var(--ink); }
+.compat li.warn::before { content: "!"; left: 4px; color: var(--danger); }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; opacity: .6; }
 .dot.loading { background: var(--a2); opacity: 1; animation: blink 1.2s ease-in-out infinite; }
 .dot.ready { background: var(--a2); opacity: 1; }
@@ -178,12 +187,15 @@ body.busy .meter i, body.playing .meter i { opacity: 1; animation: vu .9s ease-i
 .fav-filter[aria-pressed="true"] svg { color: var(--a1); }
 .no-match { margin: 8px 0 18px; }
 
-.empty { border: 1px dashed var(--line); border-radius: var(--r); padding: 36px 20px; text-align: center; color: var(--muted); }
-.empty svg { width: 240px; max-width: 70%; fill: var(--wave-rest); }
-.empty p { margin: 10px auto 0; max-width: 46ch; }
+.empty { border: 1px dashed var(--line); border-radius: var(--r); padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--muted); }
+.empty svg { width: 120px; fill: var(--wave-rest); }
+.empty p { margin: 0; flex: 1 1 24ch; }
+.examples { margin-top: 22px; }
+.examples summary { cursor: pointer; margin-bottom: 10px; }
+.examples summary h2 { display: inline; font-size: 17px; font-weight: 700; font-stretch: 112%; margin-right: 6px; }
 
 /* lanes */
-#tracks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lanes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .track {
   --tab: hsl(var(--hue, 30) 75% var(--tab-l));
   display: grid; grid-template-columns: 5px minmax(190px, 250px) minmax(0, 1fr) auto; gap: 0 18px; align-items: center;
@@ -383,6 +395,7 @@ body.busy .go-dot { animation: blink 1.2s ease-in-out infinite; }
   .go { flex-direction: row; padding: 14px; }
   .acts .btn { display: none; }
   .model { flex-wrap: wrap; }
+  .model-text { flex-basis: calc(100% - 24px); }
   .tag-row { grid-template-columns: 1fr; gap: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
