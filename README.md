@@ -54,3 +54,4 @@ A GPU with plenty of memory is needed; "Low-VRAM mode" offloads weights to CPU m
 - Backup (Settings): saves every track, its settings and favourites to one ZIP (WAV files plus `rubato.json`, see `backup.js`); restoring skips tracks that are already there.
 - Compatibility check before the 10.7 GB download: WebGPU, browser storage, reported memory, phones and software rendering. Graphics memory can't be read from a web page.
 - Examples in `examples/`: MP3 files made with the app at 8 steps, with their settings and waveforms in `examples.json`.
+- Sound editor (track menu): trim, fades and loudness matching (ITU-R BS.1770, -14 LUFS, peaks kept under -1 dBFS), see `audio-edit.js`. Edits are stored as settings; the original audio is never changed.

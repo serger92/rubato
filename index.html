@@ -186,6 +186,32 @@
   </div>
 </form>
 
+<dialog class="editor" id="editor" aria-labelledby="edTitle">
+  <h2 id="edTitle"></h2>
+  <canvas class="ed-wave" id="edWave" data-i18n-title="edit.wave"></canvas>
+  <div class="ed-bar">
+    <button type="button" class="play" id="edPlay"></button>
+    <span class="ed-time" id="edTime"></span>
+    <button type="button" class="btn small" id="edTrim" data-i18n="edit.trim"></button>
+    <button type="button" class="btn btn-ghost small" id="edReset" data-i18n="edit.reset"></button>
+  </div>
+  <div class="ed-grid">
+    <label class="knob"><span class="k-label"><span data-i18n="edit.start"></span> <output id="edStartOut"></output></span><input type="range" id="edStart" min="0" step="0.05"></label>
+    <label class="knob"><span class="k-label"><span data-i18n="edit.end"></span> <output id="edEndOut"></output></span><input type="range" id="edEnd" min="0" step="0.05"></label>
+    <label class="knob"><span class="k-label"><span data-i18n="edit.fadeIn"></span> <output id="edInOut"></output></span><input type="range" id="edIn" min="0" max="10" step="0.1"></label>
+    <label class="knob"><span class="k-label"><span data-i18n="edit.fadeOut"></span> <output id="edOutOut"></output></span><input type="range" id="edOut" min="0" max="10" step="0.1"></label>
+  </div>
+  <div class="ed-level">
+    <label class="toggle"><input type="checkbox" id="edLevel"><span class="track-sw" aria-hidden="true"></span> <span data-i18n="edit.level"></span></label>
+    <span class="hint" id="edLevelInfo" aria-live="polite"></span>
+  </div>
+  <div class="ed-foot">
+    <span class="hint" id="edNote"></span>
+    <button type="button" class="btn" id="edCancel" data-i18n="edit.cancel"></button>
+    <button type="button" class="btn btn-solid" id="edSave" data-i18n="edit.save"></button>
+  </div>
+</dialog>
+
 <div class="toast" id="toast" role="status" aria-live="polite" hidden>
   <span id="toastMsg"></span>
   <button type="button" class="btn small" id="toastUndo"></button>

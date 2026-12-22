@@ -7,6 +7,7 @@
 
 import { t, num, lang, setLang, applyI18n, onLangChange } from "./i18n.js";
 import { makeBackup, readBackup } from "./backup.js";
+import * as AE from "./audio-edit.js";
 
 const $ = (id) => document.getElementById(id);
 const TOTAL_GB = 10.7;
@@ -446,7 +447,7 @@ async function pump() {
         input: job.input, seed: job.seeds[i], secs, batch: count > 1 ? `b${job.id}-${job.t0}` : null,
         variation: count > 1 ? `${i + 1}/${count}` : null,
         wav: await blobBytes(wav),
-      }, { autoplay: made === 0 && !anyPlaying() });
+      }, { autoplay: made === 0 && !anyPlaying() && !$("editor").open });
       made++;
       try { localStorage.setItem(WORKED_KEY, "1"); } catch {}
     }
@@ -760,7 +761,7 @@ function peaksFromWav(wav, buckets) {
 }
 
 function attachWaveform(canvas, audio, source, onTick) {
-  const peaks = Array.isArray(source) ? source : peaksFromWav(source, 1000);
+  let peaks = Array.isArray(source) ? source : peaksFromWav(source, 1000);
   if (!peaks) { canvas.remove(); return () => {}; }
   const draw = () => {
     const dpr = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
@@ -813,6 +814,7 @@ function attachWaveform(canvas, audio, source, onTick) {
     e.preventDefault(); draw();
   });
   draw();
+  draw.load = (wav) => { peaks = peaksFromWav(wav, 1000); draw(); }; // the audio was edited
   return draw;
 }
 
@@ -881,7 +883,8 @@ function refreshCompare(batch) {
 // Jump to another take at the same moment; keep playing if we were.
 function switchTake(from, to) {
   if (from === to) return;
-  const at = from.audio.currentTime, wasPlaying = !from.audio.paused;
+  // Trimmed takes don't start at the same point: line them up on the original recording.
+  const at = Math.max(0, from.audio.currentTime + (from.rec.edit?.start ?? 0) - (to.rec.edit?.start ?? 0)), wasPlaying = !from.audio.paused;
   from.audio.pause();
   const go = () => {
     to.audio.currentTime = Math.min(at, to.audio.duration || at);
@@ -932,7 +935,9 @@ function reuseSettings(input, seed) {
 
 async function renderTrack(rec, saved = true) {
   const { input, seed } = rec;
-  const url = await urlFromBytes(rec.wav, "audio/wav");
+  // What is played and exported: the original, or its edited version. rec.wav always stays the original.
+  let wav = rec.edit ? AE.render(rec.wav, rec.edit) : rec.wav;
+  let url = await urlFromBytes(wav, "audio/wav"), version = 0;
   let mp3Url = null, mp3State = "idle", mp3Pct = 0;
   const li = document.createElement("li");
   li.className = "track";
@@ -958,6 +963,7 @@ async function renderTrack(rec, saved = true) {
       <details class="more">
         <summary class="icon-btn" data-act="more">${DOTS}</summary>
         <div class="menu">
+          <button type="button" data-act="edit"></button>
           <button type="button" data-act="reuse"></button>
           <button type="button" data-act="remove" class="danger"></button>
           <p class="hint when"></p>
@@ -974,7 +980,8 @@ async function renderTrack(rec, saved = true) {
   const label = () => {
     const chips = [];
     if (rec.variation) chips.push([t("track.take", { v: rec.variation }), "take"]);
-    chips.push([t("track.secs", { n: input.audio_duration })]);
+    if (rec.edit) chips.push([t("track.edited"), "take"]);
+    chips.push([t("track.secs", { n: rec.edit ? Math.round(rec.edit.end - rec.edit.start) : input.audio_duration })]);
     if (input.bpm) chips.push([t("track.bpm", { n: input.bpm })]);
     if (input.keyscale) chips.push([input.keyscale]);
     if (input.num_inference_steps && input.num_inference_steps !== 8) chips.push([t("track.steps", { n: input.num_inference_steps })]);
@@ -991,6 +998,7 @@ async function renderTrack(rec, saved = true) {
     ren.title = t("track.rename"); ren.setAttribute("aria-label", ren.title);
     li.querySelector(".t-title").textContent = rec.title;
     li.querySelector('[data-act="reuse"]').textContent = t("track.reuse");
+    li.querySelector('[data-act="edit"]').textContent = t("track.edit");
     const more = li.querySelector('[data-act="more"]');
     more.title = t("track.more"); more.setAttribute("aria-label", more.title);
     li.querySelector('[data-act="remove"]').textContent = t("track.delete");
@@ -1032,7 +1040,7 @@ async function renderTrack(rec, saved = true) {
   audio.addEventListener("ended", sync);
   audio.addEventListener("loadedmetadata", () => { li.querySelector(".dur").textContent = clock(audio.duration); });
   const cur = li.querySelector(".cur");
-  const redraw = attachWaveform(wave, audio, rec.wav, () => {
+  const redraw = attachWaveform(wave, audio, wav, () => {
     cur.textContent = clock(audio.currentTime);
     if (audio === nowAudio) $("lcdTime").textContent = `${clock(audio.currentTime)} / ${clock(audio.duration)}`;
   });
@@ -1062,13 +1070,28 @@ async function renderTrack(rec, saved = true) {
     input.onblur = () => finish(true);
   };
   li.querySelector('[data-act="wav"]').onclick = () => download(url, `${slug(rec)}.wav`);
+  li.querySelector('[data-act="edit"]').onclick = () => {
+    li.querySelector(".more").open = false;
+    openEditor(rec, async (edit) => {
+      const old = rec.edit; rec.edit = edit;
+      try { await dbPut(rec); } catch (e) { rec.edit = old; throw e; }
+      wav = edit ? AE.render(rec.wav, edit) : rec.wav;
+      for (const u of [url, mp3Url]) if (u?.startsWith("blob:")) URL.revokeObjectURL(u);
+      mp3Url = null; mp3State = "idle"; version++;
+      url = await urlFromBytes(wav, "audio/wav");
+      audio.src = url;
+      redraw.load?.(wav); label();
+    });
+  };
   mp3Btn.onclick = async () => {
     if (!mp3Url) {
+      const v = version;
       mp3Btn.disabled = true; mp3State = "busy";
       try {
-        const audioMp3 = await wavToMp3(rec.wav, (r) => { mp3Pct = Math.round(r * 100); label(); });
-        const mp3 = concatBytes([buildId3(rec), new Uint8Array(audioMp3)]).buffer;
-        mp3Url = await urlFromBytes(mp3, "audio/mpeg");
+        const audioMp3 = await wavToMp3(wav, (r) => { mp3Pct = Math.round(r * 100); label(); });
+        const mp3 = concatBytes([buildId3({ ...rec, wav }), new Uint8Array(audioMp3)]).buffer;
+        const made = await urlFromBytes(mp3, "audio/mpeg");
+        if (v === version) mp3Url = made; // else the track was edited meanwhile: this file is outdated
         mp3State = "idle";
       } catch (e) {
         lame = undefined; mp3State = "fail"; mp3Btn.title = e.message;
@@ -1126,6 +1149,128 @@ async function restoreHistory() {
   } catch (e) { console.warn("Could not read history:", e); }
   updateEmpty();
 }
+
+// ---------- sound editor ----------
+const editor = (() => {
+  const dlg = $("editor"), cv = $("edWave");
+  let rec, save, peaks, info, e, was, ctx, src, playFrom = 0, t0 = 0, raf = 0, gainInfo, busy = false;
+  const secs = (x) => `${num(x, 1)} s`;
+  const pos = () => src ? Math.min(e.end - e.start, playFrom + ctx.currentTime - t0) : playFrom; // in the edited track
+
+  function draw() {
+    const dpr = devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+    if (!w) return;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    const css = getComputedStyle(document.documentElement), col = (n) => css.getPropertyValue(n).trim();
+    const g = cv.getContext("2d"), X = (s) => s / info.seconds * w;
+    g.scale(dpr, dpr);
+    g.fillStyle = col("--field"); g.fillRect(X(e.start), 0, X(e.end - e.start), h);
+    const gap = 4, bars = Math.floor(w / gap);
+    for (let i = 0; i < bars; i++) {
+      const lo = Math.floor(i / bars * peaks.length), hi = Math.max(lo + 1, Math.floor((i + 1) / bars * peaks.length));
+      let p = 0; for (let k = lo; k < hi; k++) p = Math.max(p, peaks[k]);
+      const s = (i + 0.5) / bars * info.seconds, on = s >= e.start && s <= e.end;
+      const bh = Math.max(2, p * (h - 14) * (on ? AE.fadeAt(e, s - e.start) : 1));
+      g.fillStyle = on ? col("--a1") : col("--wave-rest");
+      g.fillRect(i * gap, (h - bh) / 2, 2.5, bh);
+    }
+    g.fillStyle = col("--ink");
+    for (const [x, d] of [[X(e.start), 1], [X(e.end), -1]]) { // handles
+      g.fillRect(d > 0 ? x : x - 3, 0, 3, h);
+      g.fillRect(d > 0 ? x : x - 10, h / 2 - 14, 10, 28);
+    }
+    if (src || playFrom) { g.fillStyle = col("--a2"); g.fillRect(X(e.start + pos()) - 1, 0, 2, h); }
+    $("edTime").textContent = `${clock(pos())} / ${clock(e.end - e.start)}`;
+  }
+  function label() {
+    $("edTitle").textContent = t("edit.title", { title: rec.title });
+    for (const [id, v] of [["edStartOut", e.start], ["edEndOut", e.end], ["edInOut", e.fadeIn], ["edOutOut", e.fadeOut]]) $(id).textContent = secs(v);
+    $("edLevelInfo").textContent = !e.level ? "" : (() => {
+      const db = 20 * Math.log10(gainInfo.gain), sign = db > 0.05 ? "+" : db < -0.05 ? "−" : "";
+      return t(gainInfo.capped ? "edit.levelCapped" : "edit.levelInfo", { db: sign + num(Math.abs(db), 1) });
+    })();
+    $("edPlay").innerHTML = src ? PAUSE : PLAY;
+    $("edPlay").title = t(src ? "track.pause" : "track.play"); $("edPlay").setAttribute("aria-label", $("edPlay").title);
+    $("edReset").disabled = AE.isNoop(e, info.seconds);
+  }
+  function set(patch) {
+    e = AE.clean({ ...e, ...patch }, info.seconds);
+    gainInfo = AE.levelGain(info, e);
+    $("edStart").value = e.start; $("edEnd").value = e.end; $("edIn").value = e.fadeIn; $("edOut").value = e.fadeOut; $("edLevel").checked = e.level;
+    playFrom = Math.min(playFrom, e.end - e.start);
+    paintRanges(); label(); draw();
+  }
+  function change(patch) { // stop first: the preview must always match the settings
+    if (src) { const at = e.start + pos(); stop(); playFrom = Math.max(0, at - (patch.start ?? e.start)); }
+    $("edNote").textContent = t("edit.note"); $("edNote").classList.remove("error");
+    set(patch);
+  }
+  function stop(at = pos()) {
+    cancelAnimationFrame(raf); playFrom = at;
+    if (src) { src.onended = null; try { src.stop(); } catch {} src = null; }
+  }
+  function play() {
+    if (playFrom >= e.end - e.start - 0.05) playFrom = 0;
+    const out = AE.render(rec.wav, e, info), v = new DataView(out), ch = v.getUint16(22, true), pcm = new Int16Array(out, 44);
+    ctx ??= new AudioContext(); ctx.resume();
+    const buf = ctx.createBuffer(ch, pcm.length / ch, v.getUint32(24, true));
+    for (let c = 0; c < ch; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] = pcm[i * ch + c] / 32768; }
+    src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+    src.onended = () => { stop(0); label(); draw(); };
+    t0 = ctx.currentTime; src.start(0, playFrom);
+    const loop = () => { draw(); raf = requestAnimationFrame(loop); }; loop(); label();
+  }
+
+  $("edPlay").onclick = () => { if (src) { stop(); label(); draw(); } else play(); };
+  $("edStart").oninput = () => change({ start: Math.min(+$("edStart").value, e.end - AE.MIN_LENGTH) });
+  $("edEnd").oninput = () => change({ end: +$("edEnd").value });
+  $("edIn").oninput = () => change({ fadeIn: +$("edIn").value });
+  $("edOut").oninput = () => change({ fadeOut: Math.min(+$("edOut").value, e.end - e.start), fadeIn: Math.min(e.fadeIn, Math.max(0, e.end - e.start - $("edOut").value)) });
+  $("edLevel").onchange = () => change({ level: $("edLevel").checked });
+  $("edTrim").onclick = () => change(AE.findSound(info));
+  $("edReset").onclick = () => change({ start: 0, end: info.seconds, fadeIn: 0, fadeOut: 0, level: false });
+
+  let drag = null; // "start" | "end" | "seek"
+  const at = (ev) => { const r = cv.getBoundingClientRect(); return Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * info.seconds; };
+  const move = (ev) => {
+    const s = at(ev);
+    if (drag === "start") change({ start: Math.min(s, e.end - AE.MIN_LENGTH) });
+    else if (drag === "end") change({ end: s });
+    else { stop(Math.min(e.end - e.start, Math.max(0, s - e.start))); label(); draw(); }
+  };
+  cv.onpointerdown = (ev) => {
+    const near = info.seconds * 16 / cv.clientWidth, s = at(ev), a = Math.abs(s - e.start), z = Math.abs(s - e.end);
+    drag = s <= e.start || (a < near && a <= z) ? "start" : s >= e.end || z < near ? "end" : "seek";
+    was = !!src; cv.setPointerCapture(ev.pointerId); move(ev);
+  };
+  cv.onpointermove = (ev) => { if (drag) move(ev); };
+  cv.onpointerup = cv.onpointercancel = () => { if (drag === "seek" && was) play(); drag = null; };
+
+  $("edCancel").onclick = () => dlg.close();
+  $("edSave").onclick = async () => {
+    if (busy) return;
+    busy = true; stop(); label(); $("edSave").disabled = true;
+    try { await save(AE.isNoop(e, info.seconds) ? null : e); dlg.close(); }
+    catch (err) {
+      console.warn("Saving the edit failed:", err);
+      $("edNote").textContent = t("track.notSaved"); $("edNote").classList.add("error");
+    }
+    busy = false; $("edSave").disabled = false;
+  };
+  dlg.addEventListener("close", () => { stop(0); peaks = info = null; }); // frees the analysis; also runs on Escape
+  new ResizeObserver(() => { if (dlg.open && info) draw(); }).observe(cv);
+
+  return (r, onSave) => {
+    for (const a of document.querySelectorAll(".track audio")) a.pause();
+    rec = r; save = onSave; playFrom = 0;
+    peaks = peaksFromWav(rec.wav, 1000); info = AE.analyse(rec.wav);
+    $("edStart").max = $("edEnd").max = info.seconds;
+    $("edNote").textContent = t("edit.note"); $("edNote").classList.remove("error");
+    e = AE.clean(rec.edit, info.seconds);
+    dlg.showModal(); set({});
+  };
+})();
+const openEditor = (rec, save) => editor(rec, save);
 
 // ---------- examples (open while there are no tracks, folded below them otherwise) ----------
 const examples = [];

@@ -1,6 +1,8 @@
 // Backup file: a plain ZIP (no compression) holding rubato.json and one WAV per track,
 // so it can also be opened without Rubato.
 
+import { clean, isNoop } from "./audio-edit.js";
+
 const enc = new TextEncoder(), dec = new TextDecoder();
 const MAX_ZIP = 0xffffffff; // classic ZIP limit: 4 GB
 
@@ -109,6 +111,7 @@ function cleanTrack(m) { // keep known fields of the right type only
   return {
     id: str(m.id, 200), createdAt: m.createdAt, title: str(m.title, 200) || "Rubato", input, seed: finite(m.seed) ?? 0,
     secs: finite(m.secs) ?? 0, batch: str(m.batch, 100) ?? null, variation: str(m.variation, 20) ?? null, fav: m.fav === true,
+    edit: m.edit && typeof m.edit === "object" ? m.edit : null, // checked against the audio below
   };
 }
 function isPcm16Wav(buf) {
@@ -133,7 +136,13 @@ export async function readBackup(file) {
         if (rec && skip(rec.id)) { yield { skipped: true }; continue; }
         try {
           const wav = rec && await read(raw.file);
-          yield wav && isPcm16Wav(wav) ? { rec: { ...rec, wav } } : { failed: true };
+          if (!wav || !isPcm16Wav(wav)) { yield { failed: true }; continue; }
+          if (rec.edit) {
+            const v = new DataView(wav), secs = (wav.byteLength - 44) / (2 * v.getUint16(22, true) * v.getUint32(24, true));
+            rec.edit = clean(rec.edit, secs);
+            if (isNoop(rec.edit, secs)) rec.edit = null;
+          }
+          yield { rec: { ...rec, wav } };
         } catch { yield { failed: true }; }
       }
     },
